@@ -1,28 +1,116 @@
 from entropyEvaluator import entropyEvaluator
 from mlkem_evaluator import mlkemEvaluator
 import numpy as np
+from boardConfig import BoardConfig
+from gpioConfig import GPIOConfig
+import subprocess
 
 
-
-
-buildFolder = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP\PicoW\build"
-
-mlkem_result = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP\PicoW\mlkemResults"
-
-entropy_dataset = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP\PicoW\entropyDatasets"
-entropy_result = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP\PicoW\entropyResults"
-
-
-nist_path = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP/SP800-90B_EntropyAssessment/cpp"
+gpio_config = {
+    "0":{
+        "operation":"KeyPair Gen",
+        "gpio": 15
+    },
+    "1":{
+        "operation":"Encap",
+        "gpio": 14
+    },
+    "2":{
+        "operation":"Decap",
+        "gpio": 13
+    },
+    "3":{
+        "operation":"baseline",
+        "gpio": 12
+    }
+}
 
 PPK2_PORT = "COM12"
 VOLTAGE = 3.3
 UART_PORT = 'COM16'
 BAUD_RATE = 115200
+FLASHER = "OpenOCD"
+PICO_W_TARGET_CFG = "target/rp2040.cfg"
 
-targetBoard = "PicoW"
-# mlkem_eval = mlkemEvaluator(PPK2_PORT,VOLTAGE,UART_PORT,baud_rate=BAUD_RATE,buildFolder,mlkem_result,targetBoard=targetBoard)
-# mlkem_eval.evaluate(512,1000,2500,"All")
+
+gpioConfig = GPIOConfig()
+gpioConfig.configure(gpio_config)
+
+print(gpioConfig.keyGen)
+
+mlkem_result = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP\PicoW\mlkemResults"
+buildFolder = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP\PicoW\build"
+
+
+
+targetBoard = BoardConfig("PicoW",VOLTAGE*1000,BAUD_RATE,FLASHER,PICO_W_TARGET_CFG,gpioConfig)
+
+mlkem_eval = mlkemEvaluator(targetBoard,PPK2_PORT,UART_PORT,buildFolder,mlkem_result)
+results = mlkem_eval.evaluate(512,25,2500,"All")
+
+
+
+
+
+
+
+# entropy_dataset = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP\PicoW\entropyDatasets"
+# entropy_result = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP\PicoW\entropyResults"
+
+# nist_path = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP/SP800-90B_EntropyAssessment/cpp"
+
+
+
+# entropy_eval = entropyEvaluator(targetBoard,PPK2_PORT,UART_PORT,buildFolder,entropy_dataset,entropy_result,nist_path)
+# results = entropy_eval.evaluate()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# def flash(firmwareImage):
+#     #Hardcoded to program PicoW - Will be be extended for other boards
+#     subprocess.run([
+#         "openocd",
+#         "-f", "interface/cmsis-dap.cfg",
+#         "-f", f"target/rp2040.cfg",#"",
+#         "-c", "adapter speed 5000",
+#         "-c", f"program {firmwareImage} verify reset exit"
+#     ], check=True,capture_output=True)
+
+# flash(fileElf)
+
+
+#mlkem_eval.turnOnPico()
+#mlkem_eval.dp.programBoard(fileElf)
+
+
 
 
 # mlkem512_avgCycles = {
@@ -125,7 +213,7 @@ targetBoard = "PicoW"
 # mlkem_eval.printResults(results)
 
 
-entropy_eval = entropyEvaluator(targetBoard,PPK2_PORT,VOLTAGE,UART_PORT,BAUD_RATE,buildFolder,entropy_dataset,entropy_result,nist_path)
+#entropy_eval = entropyEvaluator(targetBoard,PPK2_PORT,VOLTAGE,UART_PORT,BAUD_RATE,buildFolder,entropy_dataset,entropy_result,nist_path)
 
-entropy_eval.evaluate()
+#entropy_eval.evaluate()
 

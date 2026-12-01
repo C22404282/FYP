@@ -67,14 +67,9 @@ int main() {
     gpio_set_function(0, GPIO_FUNC_UART);
 
     
-    
     uint8_t randomBytes[125];
 
-    // for(int i = 0;i < 100;i++){
-    //     uint f = rosc_measure_freq_khz();
-    //     uart_write_blocking(uart0, (uint8_t *)&f, sizeof(f));
-    //     uart_tx_wait_blocking(uart0);
-    // }
+    //Send 125 bytes 1000 times
     for(uint16_t i = 0;i < 1000;i++){
         randombytes(randomBytes,125);
         uart_write_blocking(uart0, randomBytes, 125);

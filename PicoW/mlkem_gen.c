@@ -6,6 +6,9 @@
 #include "pico/stdlib.h"
 #include "hardware/structs/systick.h"
 #include <inttypes.h>
+#include "hardware/rosc.h"
+
+
 
 #ifndef ITERATION_COUNT
 #define ITERATION_COUNT 1000
@@ -15,6 +18,22 @@
 #define BASELINE_AVERAGE_FREQ 250
 #endif
 
+#ifndef KEYGEN_PIN
+#define KEYGEN_PIN 13
+#endif
+
+#ifndef ENCAP_PIN
+#define ENCAP_PIN 12
+#endif
+
+#ifndef DECAP_PIN
+#define DECAP_PIN 14
+#endif
+
+#ifndef BASELINE_PIN
+#define BASELINE_PIN 15
+#endif
+
 
 
 //PICO-SDK Linker Symbol - Found in .map files
@@ -22,6 +41,10 @@ extern uint32_t __StackBottom;
 extern uint32_t __StackTop;
 
 #define KNOWN_PATTERN 0xDEADBEEFu
+
+#ifndef ROSC_WAIT_CYCLES
+#define ROSC_WAIT_CYCLES 25
+#endif
 
 
 void paint_stack(void) {
@@ -63,16 +86,21 @@ void enable_systick() {
 
 
 
-int randombytes(uint8_t *out, size_t outlen) {
-    while (outlen >= 4) {
-        uint32_t r = get_rand_32();
-        memcpy(out, &r, 4);
-        out += 4;
-        outlen -= 4;
+inline uint8_t rosc_get_byte(void) {
+    uint8_t byte = 0;
+    for (int bit = 0; bit < 8; bit++) {
+        byte = (byte << 1) | (rosc_hw->randombit & 1u);
+        rosc_hw->count = ROSC_WAIT_CYCLES; //Wait for X (def=25) cycles to allow for jitter
+        while (rosc_hw->count != 0) {
+            tight_loop_contents();//NOP
+        }
     }
-    if (outlen > 0) {
-        uint32_t r = get_rand_32();
-        memcpy(out, &r, outlen);
+    return byte;
+}
+
+int randombytes(uint8_t *out, size_t outlen) {
+    for (size_t i = 0; i < outlen; i++) {
+        out[i] = rosc_get_byte();
     }
     return 0;
 }
@@ -82,9 +110,9 @@ void main(){
     enable_systick();
 
     //Setup GPIO PINS
-    uint8_t keyPairSignal = 15;
+    uint8_t keyPairSignal = KEYGEN_PIN;
     uint8_t testSignal = 2;
-    uint8_t baselineSignal = 3;
+    uint8_t baselineSignal = BASELINE_PIN;
 
     gpio_init(keyPairSignal);
     gpio_set_dir(keyPairSignal, GPIO_OUT);

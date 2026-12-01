@@ -27,7 +27,16 @@ file(GLOB MLKEM_SOURCES
 
 add_executable(entropy_restart_test entropy_restart_test.c)
 add_executable(entropy_sequential_test entropy_sequential_test.c)
-set(ALL_TARGETS entropy_restart_test entropy_sequential_test)
+add_executable(randomCounter randomCounter.c ${MLKEM_SOURCES})
+
+set(ALL_TARGETS entropy_restart_test entropy_sequential_test randomCounter)
+
+target_compile_definitions(randomCounter PRIVATE 
+    MLK_CONFIG_PARAMETER_SET=512 
+    PICO_STACK_SIZE=0x8000 
+)
+pico_add_linker_script_override_path(randomCounter ${CMAKE_CURRENT_LIST_DIR})
+
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/debug_ROSC_FREQ_CHECK.c")
     add_executable(debug_ROSC_FREQ_CHECK debug_ROSC_FREQ_CHECK.c)
@@ -66,9 +75,34 @@ foreach(LEVEL ${MLKEM_LEVELS})
             )
         endif()
 
+        if(DEFINED KEYGEN_PIN)
+            target_compile_definitions(${TARGET_NAME} PRIVATE
+                KEYGEN_PIN=${KEYGEN_PIN}
+            )
+        endif()
+
+        if(DEFINED ENCAP_PIN)
+            target_compile_definitions(${TARGET_NAME} PRIVATE
+                ENCAP_PIN=${ENCAP_PIN}
+            )
+        endif()
+
+        if(DEFINED DECAP_PIN)
+            target_compile_definitions(${TARGET_NAME} PRIVATE
+                DECAP_PIN=${DECAP_PIN}
+            )
+        endif()
+
+        if(DEFINED BASELINE_PIN)
+            target_compile_definitions(${TARGET_NAME} PRIVATE
+                BASELINE_PIN=${BASELINE_PIN}
+            )
+        endif()
+
+
         #Use custom linker where stack_dummy lives in RAM
         pico_add_linker_script_override_path(${TARGET_NAME} ${CMAKE_CURRENT_LIST_DIR})
-        pico_set_binary_type(${TARGET_NAME} copy_to_ram)
+        #pico_set_binary_type(${TARGET_NAME} copy_to_ram)
         list(APPEND ALL_TARGETS ${TARGET_NAME})
     endforeach()
 endforeach()
@@ -85,6 +119,7 @@ foreach(TARGET_NAME ${ALL_TARGETS})
         pico_stdlib
         pico_rand
         hardware_rosc   
+        pico_cyw43_arch_none
     )
 
     target_include_directories(${TARGET_NAME} PRIVATE
