@@ -1,0 +1,40 @@
+#pragma once
+
+#ifndef ITERATION_COUNT
+#define ITERATION_COUNT 1000
+#endif
+
+#ifndef BASELINE_AVERAGE_FREQ
+#define BASELINE_AVERAGE_FREQ 250
+#endif
+
+#ifndef KEYGEN_PIN
+#define KEYGEN_PIN 13
+#endif
+
+#ifndef BASELINE_PIN
+#define BASELINE_PIN 15
+#endif
+
+#ifndef POWER_MODE
+#define POWER_MODE 0 
+#endif
+
+//125MHz default 
+#ifndef CPU_FREQ_KHZ
+#define CPU_FREQ_KHZ 125000
+#endif
+
+#ifndef BASELINE_MODE
+#define BASELINE_MODE 0 
+#endif
+
+#ifndef BASELINE_WAIT_MS
+#define BASELINE_WAIT_MS 15
+#endif
+
+#define KNOWN_PATTERN 0xDEADBEEFu
+
+#ifndef ROSC_WAIT_CYCLES
+#define ROSC_WAIT_CYCLES 25
+#endif

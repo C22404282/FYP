@@ -8,34 +8,7 @@
 #include <inttypes.h>
 #include "hardware/rosc.h"
 #include "pico/cyw43_arch.h"
-
-
-
-#ifndef ITERATION_COUNT
-#define ITERATION_COUNT 1000
-#endif
-
-#ifndef BASELINE_AVERAGE_FREQ
-#define BASELINE_AVERAGE_FREQ 250
-#endif
-
-
-#ifndef KEYGEN_PIN
-#define KEYGEN_PIN 13
-#endif
-
-#ifndef ENCAP_PIN
-#define ENCAP_PIN 12
-#endif
-
-#ifndef DECAP_PIN
-#define DECAP_PIN 14
-#endif
-
-#ifndef BASELINE_PIN
-#define BASELINE_PIN 15
-#endif
-
+#include "mlkem.h"
 
 
 
@@ -45,11 +18,6 @@
 extern uint32_t __StackBottom;
 extern uint32_t __StackTop;
 
-#define KNOWN_PATTERN 0xDEADBEEFu
-
-#ifndef ROSC_WAIT_CYCLES
-#define ROSC_WAIT_CYCLES 25
-#endif
 
 void paint_stack(void) {
     uint32_t *p = &__StackBottom;
@@ -110,11 +78,7 @@ int randombytes(uint8_t *out, size_t outlen) {
 void main(){
     //sleep_ms(5000);
 
-    cyw43_arch_init();
-
-    cyw43_arch_gpio_put(1, true);
-    sleep_ms(3000);
-    //cyw43_arch_gpio_put(1, false);
+    
 
 
     enable_systick();
@@ -145,6 +109,33 @@ void main(){
     //Initialize UART
     uart_init(uart0, 115200);
     gpio_set_function(0, GPIO_FUNC_UART);
+
+
+    //SET CPU FREQ
+    if(CPU_FREQ_KHZ != 125000){
+        if(set_sys_clock_khz(CPU_FREQ_KHZ,true)){
+        }
+        else{
+            //IF CPU FREQ NOT SET -> LOOP and signal baseline over and over
+            while(true){
+                gpio_put(baselineSignal, true);
+                sleep_ms(10);
+                gpio_put(baselineSignal, false);
+            }
+        }
+    }
+
+    //Set mode to PMW
+    if(POWER_MODE == 1){
+        if (cyw43_arch_init()) {
+           while(true){
+                gpio_put(baselineSignal, true);
+                sleep_ms(10);
+                gpio_put(baselineSignal, false);
+            }
+        }
+        cyw43_arch_gpio_put(1, true);
+    }
 
     //Define arrays required for the operations.
     //Using static to avoid stack allocation.
@@ -243,14 +234,23 @@ void main(){
 
         uart_puts(uart0, json_buffer);
 
-        if((i % BASELINE_AVERAGE_FREQ) == 0){
-            __asm volatile ("" ::: "memory");
-            gpio_put(baselineSignal, true);
-            //busy_wait_us_32(150000);
-            sleep_ms(25);
-            gpio_put(baselineSignal, false);
-            __asm volatile ("" ::: "memory");
-        }
+        #if !(BASELINE_MODE & 8)
+            if((i % BASELINE_AVERAGE_FREQ) == 0){
+                //SLEEP MODE
+                #if (BASELINE_MODE & 1)
+                    gpio_put(baselineSignal, true);
+                    sleep_ms(BASELINE_WAIT_MS);
+                    gpio_put(baselineSignal, false);
+                #endif
+                sleep_ms(0.1);
+                //ACTIVE MODE
+                #if (BASELINE_MODE & 2)
+                    gpio_put(baselineSignal, true);
+                    busy_wait_us_32(BASELINE_WAIT_MS*1000);
+                    gpio_put(baselineSignal, false);
+                #endif
+            }
+        #endif
     }
     return;
 }
