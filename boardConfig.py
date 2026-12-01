@@ -1,8 +1,8 @@
-from gpioConfig import GPIOConfig
+from gpio import GPIO
 from flasher import *
 
 class BoardConfig:
-    def __init__(self,bID,voltage_mv,baud_rate,flasher,target_cfg,gpioConfig,bits_per_sample=1):
+    def __init__(self,bID,voltage_mv,baud_rate,flasher,target_cfg,gpio,bits_per_sample=1):
         '''
         :input Flasher options = ['OpenOCD','ESPTool']
         '''
@@ -10,7 +10,7 @@ class BoardConfig:
         self.voltage = voltage_mv
         self.baud_rate = baud_rate
         self.target_cfg = target_cfg
-        self.gpioConfig = gpioConfig
+        self.gpio = gpio
         self.BITS_PER_SAMPLE = bits_per_sample
 
         if flasher == "OpenOCD":

@@ -2,7 +2,7 @@ from entropyEvaluator import entropyEvaluator
 from mlkem_evaluator import mlkemEvaluator
 import numpy as np
 from boardConfig import BoardConfig
-from gpioConfig import GPIOConfig
+from gpio import GPIO
 import subprocess
 
 
@@ -25,6 +25,27 @@ gpio_config = {
     }
 }
 
+gpio_config = {
+    "KeyGen":{
+        "lPort":0,
+        "gpio": 15
+    },
+    "Encap":{
+        "lPort":1,
+        "gpio": 14
+    },
+    "Decap":{
+        "lPort":2,
+        "gpio": 13
+    },
+    "baseline":{
+        "lPort":3,
+        "gpio": 12
+    }
+}
+
+
+
 PPK2_PORT = "COM12"
 VOLTAGE = 3.3
 UART_PORT = 'COM16'
@@ -33,17 +54,16 @@ FLASHER = "OpenOCD"
 PICO_W_TARGET_CFG = "target/rp2040.cfg"
 
 
-gpioConfig = GPIOConfig()
-gpioConfig.configure(gpio_config)
+gpio = GPIO(gpio_config)
 
-print(gpioConfig.keyGen)
+
 
 mlkem_result = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP\PicoW\mlkemResults"
 buildFolder = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP\PicoW\build"
 
 
 
-targetBoard = BoardConfig("PicoW",VOLTAGE*1000,BAUD_RATE,FLASHER,PICO_W_TARGET_CFG,gpioConfig)
+targetBoard = BoardConfig("PicoW",VOLTAGE*1000,BAUD_RATE,FLASHER,PICO_W_TARGET_CFG,gpio)
 
 mlkem_eval = mlkemEvaluator(targetBoard,PPK2_PORT,UART_PORT,buildFolder,mlkem_result)
 results = mlkem_eval.evaluate(512,25,2500,"All")

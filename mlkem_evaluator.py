@@ -6,8 +6,8 @@ from ppk2_api.ppk2_api import PPK2_API
 import json
 import threading
 import subprocess
-from gpioConfig import GPIOConfig
-from powerTest import PowerProfiler
+from gpio import GPIO
+from powerProfiler import PowerProfiler
 import traceback
 
 
@@ -22,7 +22,7 @@ class mlkemEvaluator:
         self.VOLTAGE = board.voltage/1000
 
         self.dp = DebugPort(self.flasher)
-        self.gpioConfig = self.targetBoard.gpioConfig
+        self.gpio = self.targetBoard.gpio
         self.resultsFolder = resultsFolder
         self.resultNum = 0
 
@@ -35,7 +35,7 @@ class mlkemEvaluator:
         #self.ppk2_init(self.PPK2_PORT)
 
     def configureGPIO(self,config):
-        self.gpioConfig.configure(config)
+        self.gpio.configure(config)
 
 
     def printResults(self,results):
@@ -50,28 +50,6 @@ class mlkemEvaluator:
                     print(f" --Peak Stack Usage: {results[key]['stackUsage']}")
         print("\n")
 
-
-    
-    # def ppk2_logger(self):
-    #     #self.clearPPK2_buffer()
-    #     ppk2 = self.ppk2
-    #     ppk2.start_measuring()
-    #     while not self.stop_sampling.is_set():
-    #         raw = ppk2.get_data()
-    #         if raw != b"": #If data
-    #             samples, digital = ppk2.get_samples(raw)
-    #             self.all_samples.extend(samples)
-    #             self.all_digital.extend(digital)
-    #         time.sleep(0.005)  #Let buffer fill
-
-    #     #Get extra data left in buffer
-    #     raw = ppk2.get_data()
-    #     if raw != b"":
-    #         samples, digital = ppk2.get_samples(raw)
-    #         self.all_samples.extend(samples)
-    #         self.all_digital.extend(digital)
-    #     ppk2.stop_measuring()
-    #     return
 
 
     def clearPPK2_buffer(self):
@@ -153,42 +131,39 @@ class mlkemEvaluator:
             count = int(self.get_cmake_var("ITERATION_COUNT")) if self.get_cmake_var("ITERATION_COUNT") else iterationCount
             freq = int(self.get_cmake_var("BASELINE_AVERAGE_FREQ")) if self.get_cmake_var("BASELINE_AVERAGE_FREQ") else freq
 
-            keyGenPin = int(self.get_cmake_var("KEYGEN_PIN")) if self.get_cmake_var("KEYGEN_PIN") else self.gpioConfig.keyGen[1]
-            encapPin = int(self.get_cmake_var("ENCAP_PIN")) if self.get_cmake_var("ENCAP_PIN") else self.gpioConfig.encap[1]
-            decapPin = int(self.get_cmake_var("DECAP_PIN")) if self.get_cmake_var("DECAP_PIN") else self.gpioConfig.decap[1]
-            baselinePin = int(self.get_cmake_var("BASELINE_PIN")) if self.get_cmake_var("BASELINE_PIN") else self.gpioConfig.baseline[1]
+            keyGenPin = int(self.get_cmake_var("KEYGEN_PIN")) if self.get_cmake_var("KEYGEN_PIN") else self.gpio.getGPIOPin(operation='KeyGen')
+            encapPin = int(self.get_cmake_var("ENCAP_PIN")) if self.get_cmake_var("ENCAP_PIN") else self.gpio.getGPIOPin(operation='Encap')
+            decapPin = int(self.get_cmake_var("DECAP_PIN")) if self.get_cmake_var("DECAP_PIN") else self.gpio.getGPIOPin(operation='Decap')
+            baselinePin = int(self.get_cmake_var("BASELINE_PIN")) if self.get_cmake_var("BASELINE_PIN") else self.gpio.getGPIOPin(operation='baseline')
 
-
+    
             print("BASELINE PIN:",baselinePin)
-            print("FROM CMAKE:",)
+            print("FROM CMAKE:",int(self.get_cmake_var("BASELINE_PIN")))
+
+
+
             compileFlags = []
             if count != iterationCount:
                 compileFlags.append(f"-DITERATION_COUNT={iterationCount}")
             if freq != baselineFreq:
                 compileFlags.append(f"-DBASELINE_AVERAGE_FREQ={baselineFreq}")
 
-            if keyGenPin != self.gpioConfig.keyGen[1]:
-                compileFlags.append(f"-DKEYGEN_PIN={self.gpioConfig.keyGen[1]}")
+            if keyGenPin != self.gpio.getGPIOPin(operation='KeyGen'):
+                compileFlags.append(f"-DKEYGEN_PIN={self.gpio.keyGen[1]}")
 
-            if encapPin != self.gpioConfig.encap[1]:
-                compileFlags.append(f"-DENCAP_PIN={self.gpioConfig.encap[1]}")
+            if encapPin != self.gpio.getGPIOPin(operation='Encap'):
+                compileFlags.append(f"-DENCAP_PIN={self.gpio.encap[1]}")
 
-            if decapPin != self.gpioConfig.decap[1]:
-                compileFlags.append(f"-DDECAP_PIN={self.gpioConfig.decap[1]}")
+            if decapPin != self.gpio.getGPIOPin(operation='Decap'):
+                compileFlags.append(f"-DDECAP_PIN={self.gpio.decap[1]}")
 
-            if baselinePin != self.gpioConfig.baseline[1]:
-                compileFlags.append(f"-DBASELINE_PIN={self.gpioConfig.baseline[1]}")
+            if baselinePin != self.gpio.getGPIOPin(operation='baseline'):
+                compileFlags.append(f"-DBASELINE_PIN={self.gpio.baseline[1]}")
 
 
             if(len(compileFlags)):
                 self.reCompile(compileFlags)
 
-            
-            
-            
-            #self.ppk2_init(self.PPK2_PORT)
-            #self.ppk2_logger_thread.start()
-            #self.uart.read(1) #To catch uart initialization
 
             metrics = {}
 
@@ -224,6 +199,7 @@ class mlkemEvaluator:
             sampler.start_sampling()
             print(f"Test Start: Running mlkem{securityLevel} {operation} {iterationCount} times ")
 
+            #metrics = {}#TO DO HANDLE BY UART?
             for i in range(iterationCount):
                 print(i)
                 raw_bytes = self.uart.readline()  # Read until /n
@@ -250,43 +226,18 @@ class mlkemEvaluator:
                         metrics['dec']['stackUsage'] = data['dec_stack']
                 
             sampler.stop_sampling()
-            sampler.proccessSamples(iterationCount,self.gpioConfig)
-            
-            #Stop ppk2 sampling thread
-            #self.stop_sampling.set()
+            opResults = sampler.proccessSamples(iterationCount,self.gpio)
 
-            #Wait till ppk2 thread finished
-            #self.ppk2_logger_thread.join()
-
-
-            #logicPorts = [self.gpioConfig.keyGen[0],self.gpioConfig.encap[0],self.gpioConfig.decap[0],self.gpioConfig.baseline[0]]
-            #ops = ['KeyGen','Encap','Decap','baseline']
-
-            # #Logic Port Pins    
-            # for i in range(0,8):
-            #     i = str(i)
-            #     if(i in self.gpioConfig):
-            #         lport = self.gpioConfig[i]
-            #         op = lport['operation']
-            #         logicPorts.append(i)
-            #         ops.append(op)
-            #         #gpioPin = lport['gpio']
-
-            #opResults = self.proccessSamples(self.all_samples,self.all_digital,logicPorts,ops,iterationCount)
-            
-            #opResults = {}
             if operation != "All":
-                opResults = {
-                    operation:{}   
-                            }
+                opResults[operation] = {}
                 opResults[operation]['avg_cycles'] = sum(metrics[operation]["cycles"])/len(metrics[operation]["cycles"])
                 opResults[operation]['stackUsage'] = metrics[operation]["stackUsage"]
             else:
-                opResults = {
-                        'gen':{},
-                        'enc':{},
-                        'dec':{}    
-                }
+                opResults['gen'] = {}
+                opResults['enc'] = {}
+                opResults['dec'] = {}
+
+
                 opResults['gen']['avg_cycles'] = sum(metrics['gen']["cycles"])/len(metrics['gen']["cycles"])
                 opResults['enc']['avg_cycles'] = sum(metrics['enc']["cycles"])/len(metrics['enc']["cycles"])
                 opResults['dec']['avg_cycles'] = sum(metrics['dec']["cycles"])/len(metrics['dec']["cycles"])
