@@ -1,7 +1,7 @@
 
 import time
 import serial
-from debugDriver import DebugPort
+from debugProbe import DebugProbe
 from ppk2_api.ppk2_api import PPK2_API
 import json
 import threading
@@ -9,34 +9,97 @@ import subprocess
 from gpio import GPIO
 from powerProfiler import PowerProfiler
 import traceback
-
+from compiler import Compiler
+from pathlib import Path
+from board import Board
 
 class mlkemEvaluator:
-    def __init__(self,board,ppk2_port,uart_port,buildFolder,resultsFolder):
+    def __init__(self,board:Board,uartPort):
         self.targetBoard = board
-        self.PPK2_PORT = ppk2_port
-        self.UART_PORT = uart_port
-        self.BUILD_FOLDER = buildFolder
-        self.flasher = board.flasher
-        self.BAUD_RATE = board.baud_rate
-        self.VOLTAGE = board.voltage/1000
-
-        self.dp = DebugPort(self.flasher)
-        self.gpio = self.targetBoard.gpio
-        self.resultsFolder = resultsFolder
         self.resultNum = 0
+        
+        self.compileFlags = {}
+        self.setDefaultCompileFlags()
+        self.setupFolders()
+        self.compiler = Compiler(self.BUILD_FOLDER)
+        self.dp = DebugProbe(uartPort)
 
-        if self.VOLTAGE > 5:
-            #Hardcoded for pico W
-            print("Voltage set above 5V - defaulting to 3.3V")
-            self.VOLTAGE = 3.3
+    def setDefaultCompileFlags(self):
+        if self.targetBoard.ID == "PicoW":
+            #Default PICO W Config
+            self.compileFlags = {
+                'CPU_FREQ_KHZ':125000,
+                'BASELINE_MODE':3,
+                'POWER_MODE':1,
+                'ITERATION_COUNT':1000,
+                'BASELINE_AVERAGE_FREQ':250,
+                'BASELINE_WAIT_MS':25,
+                'OPT_LVL':'O3',
+                'DISABLE_CLOCKS':1,
+                'ROSC_WAIT_CYCLES':1,
+                'BAUD_RATE':self.targetBoard.BAUD_RATE,
+                'MLKEM_OP':7 #KEYGEN+ENC+DEC
+            }
+        if self.targetBoard.ID == "Pico2W":
+            #Default PICO2 W Config
+            self.compileFlags = {
+                'CPU_FREQ_KHZ':125000,
+                'BASELINE_MODE':3,
+                'POWER_MODE':1,
+                'ITERATION_COUNT':1000,
+                'BASELINE_AVERAGE_FREQ':250,
+                'BASELINE_WAIT_MS':25,
+                'OPT_LVL':'O3',
+                'DISABLE_CLOCKS':1,
+                'TRNG_WAIT_CYCLES':1,
+                'BAUD_RATE':self.targetBoard.BAUD_RATE,
+                'MLKEM_OP':7 #KEYGEN+ENC+DEC
+            }
+    def set_CPU_FREQ(self,val):
+        if val < 24000:
+            print("CPU FREQ TOO LOW")
+            return
+        self.compileFlags['CPU_FREQ_KHZ'] = val
 
-        # self.uart_init()
-        #self.ppk2_init(self.PPK2_PORT)
+    def set_POWER_MODE(self,val):
+        if val < 0 or val > 2:
+            print("INVALID POWER_MODE")
+            return
+        self.compileFlags['POWER_MODE'] = val
 
-    def configureGPIO(self,config):
-        self.gpio.configure(config)
+    def set_OPT_LVL(self,val):
+        if val not in ['O1','O2','O3']:
+            raise ValueError("The selected OPT_LVL is invalid - Got:",val)
+        self.compileFlags['OPT_LVL'] = val
 
+    def set_CLOCKS(self,val):
+        if val not in [0,1]:
+            raise ValueError("The selected DISABLE_CLOCKS value is invalid - Got:",val)
+        self.compileFlags['DISABLE_CLOCKS'] = val
+
+    def setupFolders(self):
+        print("CURR PATH:",Path.cwd())
+        print("Creating Folders")
+
+        targetFolder = Path.cwd() / str(self.targetBoard.ID)
+        print(targetFolder)
+        if not targetFolder.is_dir():
+            raise IsADirectoryError(f"No base folder for target board:{self.targetBoard.ID}")
+        
+        self.RESULTS_FOLDER = Path.cwd() / self.targetBoard.ID / 'mlkemResults'
+        self.RESULTS_FOLDER.mkdir(parents=True, exist_ok=True)
+
+        self.BUILD_FOLDER = Path.cwd() / self.targetBoard.ID / 'build'
+        self.BUILD_FOLDER.mkdir(parents=True, exist_ok=True)
+       
+        self.STATIC_FILE = self.BUILD_FOLDER.parent / "staticCurrent.json"
+
+
+    def setCompileFlags(self,flags):
+        for flag in self.compileFlags:
+            if flag in flags:
+                self.compileFlags[flag] = flags[flag]
+    
 
     def printResults(self,results):
         ops = ['KeyPair Generation','Encapsulation','Decapsulation']
@@ -50,289 +113,85 @@ class mlkemEvaluator:
                     print(f" --Peak Stack Usage: {results[key]['stackUsage']}")
         print("\n")
 
-
-
-    def clearPPK2_buffer(self):
-        self.ppk2.stop_measuring()
-        while True:
-            self.ppk2.ser.reset_input_buffer()
-            time.sleep(0.1)
-            if self.ppk2.ser.in_waiting == 0:
-                break
-            self.ppk2.ser.read(self.ppk2.ser.in_waiting)
-
-    def uart_init(self,timeout=5):
-        self.uart = serial.Serial(self.UART_PORT, self.BAUD_RATE, timeout=timeout)
-
-        
-
-    def get_cmake_var(self,name):
-        #Get variable from cmakecache
-        cache_path = self.BUILD_FOLDER + "/CMakeCache.txt"
-        with open(cache_path) as f:
-            for line in f:
-                if line.startswith(f"{name}:"):
-                    return line.split("=",1)[1].strip()
-        return None
-
     
-    def reCompile(self,compileFlags):
-        print("Recompiling")
-        cmd = ["wsl", "--cd", self.BUILD_FOLDER, "cmake"]
-        for flag in compileFlags:
-            cmd.append(flag)
-        cmd.append("..")
+    def evaluate(self,securityLevel,operation='All'):
 
-        subprocess.run(cmd, check=True,capture_output=True)
-        subprocess.run(["wsl", "--cd", self.BUILD_FOLDER, "make", "-j4"], check=True,capture_output=True)
-        print("Finished Compiling")
-        
-    def evaluate(self,securityLevel,iterationCount=1000,baselineFreq=250,operation='All'):
-        self.uart_init()
-        #self.ppk2_init(self.PPK2_PORT)
-        #self.ppk2_init(self.PPK2_PORT)
-        
-        self.all_samples = []
-        self.all_digital = []
-        #self.stop_sampling = threading.Event()
-        #self.ppk2_logger_thread = threading.Thread(target=self.ppk2_logger, daemon=True)
+        if securityLevel not in [512,768,1024]:
+            raise ValueError(f"MLKEM - Evaluate(): Security Level must match 512|768|1024. Got - {securityLevel}")
+        if operation not in ['All','gen','enc','dec']:
+            raise ValueError(f"MLKEM - Evaluate(): Operation {operation} is not valid.")
+        baseName = 'MLKEM' + str(securityLevel)
 
-        # if(not self.ppk2.ser.is_open):
-        #     print("PPK2 port was not open - opening")
-        #     self.ppk2.ser.open()
-        #     time.sleep(1)
-        # if(not self.uart.is_open):
-        #     print("UART port was not open - opening")
-        #     self.uart.open()
-        #     time.sleep(1)
-        
-        
-        match securityLevel:
-            case 1 | 512:
-                elf_file = 'MLKEM512'
-            case 2 | 768:
-                elf_file = 'MLKEM768'
-            case 4 | 1024:
-                elf_file = 'MLKEM1024'
-
-        if operation != "All":
-            elf_file = elf_file + "_" + operation + ".elf"
-            elf_path = self.BUILD_FOLDER + elf_file
-            elf_path = elf_path.replace("\\", "/")
-            
-
-        else:
-            elf_file = elf_file + ".elf"
-            elf_path = self.BUILD_FOLDER + "/" + elf_file
-            elf_path = elf_path.replace("\\", "/")
-
+        firmwareImage = baseName + ".elf" if operation == "All" else baseName + "_" + operation + ".elf"
+        firmwareImage = self.BUILD_FOLDER / firmwareImage
+        print("firmwareImage is",firmwareImage)
         try:
+            self.compiler.checkCompileFlags(self.targetBoard.gpio,self.compileFlags)
 
-            count = int(self.get_cmake_var("ITERATION_COUNT")) if self.get_cmake_var("ITERATION_COUNT") else iterationCount
-            freq = int(self.get_cmake_var("BASELINE_AVERAGE_FREQ")) if self.get_cmake_var("BASELINE_AVERAGE_FREQ") else freq
+            sampler = PowerProfiler(self.compileFlags,voltage_mv=3300)
 
-            keyGenPin = int(self.get_cmake_var("KEYGEN_PIN")) if self.get_cmake_var("KEYGEN_PIN") else self.gpio.getGPIOPin(operation='KeyGen')
-            encapPin = int(self.get_cmake_var("ENCAP_PIN")) if self.get_cmake_var("ENCAP_PIN") else self.gpio.getGPIOPin(operation='Encap')
-            decapPin = int(self.get_cmake_var("DECAP_PIN")) if self.get_cmake_var("DECAP_PIN") else self.gpio.getGPIOPin(operation='Decap')
-            baselinePin = int(self.get_cmake_var("BASELINE_PIN")) if self.get_cmake_var("BASELINE_PIN") else self.gpio.getGPIOPin(operation='baseline')
-
-    
-            print("BASELINE PIN:",baselinePin)
-            print("FROM CMAKE:",int(self.get_cmake_var("BASELINE_PIN")))
-
-
-
-            compileFlags = []
-            if count != iterationCount:
-                compileFlags.append(f"-DITERATION_COUNT={iterationCount}")
-            if freq != baselineFreq:
-                compileFlags.append(f"-DBASELINE_AVERAGE_FREQ={baselineFreq}")
-
-            if keyGenPin != self.gpio.getGPIOPin(operation='KeyGen'):
-                compileFlags.append(f"-DKEYGEN_PIN={self.gpio.keyGen[1]}")
-
-            if encapPin != self.gpio.getGPIOPin(operation='Encap'):
-                compileFlags.append(f"-DENCAP_PIN={self.gpio.encap[1]}")
-
-            if decapPin != self.gpio.getGPIOPin(operation='Decap'):
-                compileFlags.append(f"-DDECAP_PIN={self.gpio.decap[1]}")
-
-            if baselinePin != self.gpio.getGPIOPin(operation='baseline'):
-                compileFlags.append(f"-DBASELINE_PIN={self.gpio.baseline[1]}")
-
-
-            if(len(compileFlags)):
-                self.reCompile(compileFlags)
-
-
-            metrics = {}
-
-            if operation == "All":
-                metrics['gen'] = {
-                    'cycles':[],
-                    'stackUsage':0  
-                }
-                metrics['enc'] = {
-                    'cycles':[],
-                    'stackUsage':0  
-                }
-                metrics['dec'] = {
-                    'cycles':[],
-                    'stackUsage':0  
-                }
-            else:
-                metrics[operation] = {
-                    'cycles':[],
-                    'stackUsage':0  
-                }
-            sampler = PowerProfiler(voltage_mv=3300)
+            if self.compileFlags['BASELINE_MODE'] & 4 and self.compileFlags['POWER_MODE'] != 0:
+                if not sampler.getStaticCurrent(self.STATIC_FILE,self.compileFlags['POWER_MODE']):
+                    print("SELF STATIC:",self.STATIC_FILE)
+                    sampler.calculateStaticCurrent(self.STATIC_FILE,self.targetBoard,self.compileFlags['POWER_MODE'])
             
-            #Flash Board
-            sampler.turnOnPico()
-            print("Flashing Firmware Image - ",elf_path)
-            self.dp.programBoard(elf_path)
-            print("Done flashing")
-            sampler.turnOffPico()
-            self.uart.reset_input_buffer()
-            time.sleep(0.05)
-            sampler.turnOnPico()
+            #Reset samples to remove old values
+            sampler.resetSamples()
+            sampler.turnOnBoard()
+            #If last flash firmware doesnt match - reflash
+            if not (self.targetBoard.checkIsFlashed(firmwareImage)):
+                print(str(firmwareImage))
+                print("FIRMWARE MISMATCH -> FLASHING BOARD")
+                time.sleep(0.5) # Wait for Debug Probe 
+                #Flash Board
+                self.targetBoard.program(firmwareImage)
+                sampler.turnOffBoard()    
+
+            sampler.turnOnBoard()
             sampler.start_sampling()
+            iterationCount = self.compileFlags['ITERATION_COUNT']
+
             print(f"Test Start: Running mlkem{securityLevel} {operation} {iterationCount} times ")
-
-            #metrics = {}#TO DO HANDLE BY UART?
-            for i in range(iterationCount):
-                print(i)
-                raw_bytes = self.uart.readline()  # Read until /n
-                bytes = raw_bytes.decode("utf-8").strip()
-                data = json.loads(bytes)
-
-
-                if operation != "All":
-                    opCycles = operation + "_cycles"
-                    metrics[operation]['cycles'].append(data[opCycles] - data['overhead'])
-                else:
-                    metrics['gen']['cycles'].append(data['gen_cycles'] - data['overhead'])
-                    metrics['enc']['cycles'].append(data['enc_cycles'] - data['overhead'])
-                    metrics['dec']['cycles'].append(data['dec_cycles'] - data['overhead'])
-
-                #Only execute once as stack use doesnt change
-                if i == 1:
-                    if operation != "All":
-                        opStack = operation + "_stack"
-                        metrics[operation]['stackUsage'] = data[opStack]
-                    else:
-                        metrics['gen']['stackUsage'] = data['gen_stack']
-                        metrics['enc']['stackUsage'] = data['enc_stack']
-                        metrics['dec']['stackUsage'] = data['dec_stack']
-                
+            
+            performance_metrics = self.dp.readMetrics(iterationCount,operation,self.targetBoard)    
             sampler.stop_sampling()
-            opResults = sampler.proccessSamples(iterationCount,self.gpio)
+            sampler.turnOffBoard()
+            energy_metrics = sampler.proccessSamples(self.targetBoard.gpio,iterationCount=iterationCount)
 
-            if operation != "All":
-                opResults[operation] = {}
-                opResults[operation]['avg_cycles'] = sum(metrics[operation]["cycles"])/len(metrics[operation]["cycles"])
-                opResults[operation]['stackUsage'] = metrics[operation]["stackUsage"]
-            else:
-                opResults['gen'] = {}
-                opResults['enc'] = {}
-                opResults['dec'] = {}
-
-
-                opResults['gen']['avg_cycles'] = sum(metrics['gen']["cycles"])/len(metrics['gen']["cycles"])
-                opResults['enc']['avg_cycles'] = sum(metrics['enc']["cycles"])/len(metrics['enc']["cycles"])
-                opResults['dec']['avg_cycles'] = sum(metrics['dec']["cycles"])/len(metrics['dec']["cycles"])
-                #print(f"Sum of gen cycles is {sum(metrics['gen']["cycles"])}")
-                #print(f"len of gen cycles is {len(metrics['gen']["cycles"])}")
-                #print(f"avg of gen cycles is {sum(metrics['gen']["cycles"])/len(metrics['gen']["cycles"])}")
-
-                opResults['gen']['stackUsage'] = metrics['gen']["stackUsage"]
-                opResults['enc']['stackUsage'] = metrics['enc']["stackUsage"]
-                opResults['dec']['stackUsage'] = metrics['dec']["stackUsage"]
+            #Merge energy and performance metrics
+            allMetrics = {op: performance_metrics[op] | energy_metrics[op] for op in performance_metrics}
 
             results = {
                 "algorithm": "ML-KEM-" + str(securityLevel),
+                "target_board":self.targetBoard.ID,
                 **({"operation": operation} if operation != "All" else {}),
-                "iterations": iterationCount,
-                "baseline_freq": baselineFreq,
-                **opResults,
+                **self.compileFlags,
+                **allMetrics
             }
-            #print("RESULTS:",results)
+            
+            
+            resultCount = sum(1 for item in self.RESULTS_FOLDER.iterdir() if item.is_file())
 
-            outputFile = self.resultsFolder + "/mlkem" + str(securityLevel)
+            outputFile = "mlkem" + str(securityLevel)
             if operation != "All":
                 outputFile += "_" + operation
-            outputFile += "-" + str(self.resultNum) + ".json"
-            outputFile = outputFile.replace("\\", "/")
+            outputFile += "-" + str(resultCount) + ".json"
+            outputFile = self.RESULTS_FOLDER / outputFile
+            
+            if '\\' in str(outputFile):
+                outputFile = Path(outputFile).as_posix()
             
             with open(outputFile, "w", encoding="utf-8") as f:
                 json.dump(results, f, indent=4)
             
-            self.resultNum += 1
-            print("Saved Results to:",outputFile)
-            print(results)
+            print("Saved Results to:",str(outputFile))
             return results
                 
         except Exception as e:
             print(e)
-            print("Error")
+            print("An Error Occurred")
             traceback.print_exc()
-            self.uart.close()
-            #self.ppk2.ser.close()
             return
-
-        finally:
-            self.uart.close()
-            #self.ppk2.ser.close()
-
-
-    def proccessSamples(self,samples,digitalSignals,logicPorts,ops,iterationCount,sampleRate=100000):
-        '''
-        inputs: samples,digitalSignals, logicPorts to monitor and operations related to logicPorts
-        Outputs average energy for each signal in logicPorts
-        '''
-        print("PROCCESSING SAMPLES")
-        d0 = 1
-        d1 = 2
-        d2 = 4
-        d3 = 8
-        d4 = 16
-
-
-        #FILTER out samples where GPIO pin is not HIGH
-        all_samples = [(s, d) for s, d in zip(samples, digitalSignals) if d > 0]
-        print("LEN SAMPLES:",len(samples))
-        currentReadings = {}
-
-        for logicPort in logicPorts:
-            currentReadings[str(2**int(logicPort))] = []
-        
-        for sample, digital in all_samples:
-            currentReadings[str(digital)].append(sample)
-
-        print(currentReadings.keys())
-        opCount = 0
-        print(len(currentReadings['8']))
-        avgBaslineI = sum(currentReadings['8'])/len(currentReadings['8'])
-
-        energyUsage = {}
-
-        for dPin in currentReadings:
-            if dPin == '8':
-                continue
-            sumI = sum(currentI - avgBaslineI for currentI in currentReadings[dPin])
-            energyUse_mJ = (self.VOLTAGE * sumI * (1/sampleRate))/1000
-            energyUse_mJ /= iterationCount
-            print(ops[opCount],"used",energyUse_mJ,"mJ")
-            print(ops[opCount],"had avergae current:",sumI/len(currentReadings[dPin]))
-            print(ops[opCount],"had avergae current before basline:",sum(currentReadings[dPin])/len(currentReadings[dPin]))
-            energyUsage[ops[opCount]] = {
-                'avg_energy_mJ':energyUse_mJ
-            }
-            opCount += 1
-        print("Average baseline:",avgBaslineI)
-
-        return energyUsage
-
 
 
 

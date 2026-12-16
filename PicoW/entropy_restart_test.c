@@ -56,17 +56,20 @@ int randombytes(uint8_t *out, size_t outlen) {
 int main() {
     configure_rosc();
 
-    uint8_t randomBytes[125];
+    uint8_t randomBytes[127];
+    
+    randomBytes[0] = 0x66;
+    randomBytes[1] = 0x33;
+  
     //Get 125 random bytes
-    randombytes(randomBytes,125);
+    randombytes(&randomBytes[2],125);
 
     //Initialize UART
     uart_init(uart0, 115200);
     gpio_set_function(0, GPIO_FUNC_UART);
 
-    
     //Send the bytes over uart and finish
-    uart_write_blocking(uart0, randomBytes, 125);
+    uart_write_blocking(uart0, randomBytes, 127);
     uart_tx_wait_blocking(uart0);
     return 0;
 }

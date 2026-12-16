@@ -1,17 +1,39 @@
 {
-    "algorithm": "ML-KEM-512",
-    "iterations": 1000,
-    "baseline_freq": 2500,
-    "gen": {
-        "avg_cycles": 1077142.316,
-        "stackUsage": 9256
-    },
-    "enc": {
-        "avg_cycles": 1309283.151,
-        "stackUsage": 11904
-    },
-    "dec": {
-        "avg_cycles": 1642205.778,
-        "stackUsage": 12648
-    }
+  "algorithm": "ML-KEM-512",
+  "CPU_FREQ_KHZ": 125000,
+  "BASELINE_MODE": 7,
+  "POWER_MODE": 1,
+  "ITERATION_COUNT": 100,
+  "BASELINE_AVERAGE_FREQ": 25,
+  "BASELINE_WAIT_MS": 25,
+  "OPT_LVL": "O2",
+  "DISABLE_CLOCKS": 1,
+  "gen": {
+    "avg_cycles": 1373143.62,
+    "stackUsage": 9584,
+    "Energy": 148592.9486671453,
+    "Sleep": 16180.802611972287,
+    "Active": 10054.466625130728,
+    "Static": 47288.609431302546,
+    "Time_ms": 21
+  },
+  "enc": {
+    "avg_cycles": 1499624.64,
+    "stackUsage": 12216,
+    "Energy": 162920.49037432738,
+    "Sleep": 18317.13581670993,
+    "Active": 11626.747047727878,
+    "Static": 52289.04362893698,
+    "Time_ms": 18
+  },
+  "dec": {
+    "avg_cycles": 1759701.92,
+    "stackUsage": 12952,
+    "Energy": 191576.18398672665,
+    "Sleep": 21879.238505252433,
+    "Active": 14027.840163539428,
+    "Static": 61746.42558088917,
+    "Time_ms": 23
+  },
+  "target_board": "PicoW"
 }

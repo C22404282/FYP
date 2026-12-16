@@ -1,41 +1,39 @@
 {
-    "algorithm": "ML-KEM-512",
-    "iterations": 25,
-    "baseline_freq": 2500,
-    "KeyGen": {
-        "energyExcess": 3883.3217369269487,
-        "energy": 39833.32251792295,
-        "avg_currentExcess": 4471.837973418719,
-        "avg_current": 45870.050516093426
-    },
-    "Encap": {
-        "energyExcess": 4297.0836999939265,
-        "energy": 43468.4449917856,
-        "avg_currentExcess": 4541.368450304242,
-        "avg_current": 45939.58099297895
-    },
-    "Decap": {
-        "energyExcess": 5132.387372201232,
-        "energy": 50664.501224749794,
-        "avg_currentExcess": 4666.4133357347655,
-        "avg_current": 46064.62587840947
-    },
-    "baseline": {
-        "energyExcess": -2.4851033231243485e-13,
-        "energy": 3418.0848167984786,
-        "avg_currentExcess": -3.0098385814068127e-12,
-        "avg_current": 41398.2125426747
-    },
-    "gen": {
-        "avg_cycles": 1315682.8,
-        "stackUsage": 9256
-    },
-    "enc": {
-        "avg_cycles": 1433631.0,
-        "stackUsage": 11904
-    },
-    "dec": {
-        "avg_cycles": 1666242.0,
-        "stackUsage": 12648
-    }
+  "algorithm": "ML-KEM-512",
+  "CPU_FREQ_KHZ": 125000,
+  "BASELINE_MODE": 7,
+  "POWER_MODE": 0,
+  "ITERATION_COUNT": 100,
+  "BASELINE_AVERAGE_FREQ": 25,
+  "BASELINE_WAIT_MS": 25,
+  "OPT_LVL": "O3",
+  "DISABLE_CLOCKS": 1,
+  "gen": {
+    "avg_cycles": 1304289.36,
+    "stackUsage": 9256,
+    "Energy": 21077.013888638812,
+    "Sleep": 3778.898049328103,
+    "Active": 2407.2678751330664,
+    "Static": -60661.34391637017,
+    "Time_ms": 22
+  },
+  "enc": {
+    "avg_cycles": 1431334.95,
+    "stackUsage": 11904,
+    "Energy": 22722.858599008337,
+    "Sleep": 3741.362951663199,
+    "Active": 2236.251503508636,
+    "Static": -66969.932067304,
+    "Time_ms": 12
+  },
+  "dec": {
+    "avg_cycles": 1678392.99,
+    "stackUsage": 12648,
+    "Energy": 27043.28140211277,
+    "Sleep": 4746.082857642619,
+    "Active": 2978.0573334921473,
+    "Static": -78317.11793892038,
+    "Time_ms": 13
+  },
+  "target_board": "PicoW"
 }

@@ -13,13 +13,20 @@ class FirmwareFlasher:
 class OpenOCDFlasher(FirmwareFlasher):
     def flash(self,firmwareImage):
         #Hardcoded to program PicoW - Will be be extended for other boards
-        subprocess.run([
-            "openocd",
-            "-f", "interface/cmsis-dap.cfg",
-            "-f", f"{self.targetCfg}",#"target/rp2040.cfg",
-            "-c", "adapter speed 5000",
-            "-c", f"program {firmwareImage} verify reset exit"
-        ], check=True,capture_output=True)
+        try:
+            print("FIRMWARE IMAGE:",firmwareImage)
+            subprocess.run([
+                "openocd",
+                "-f", "interface/cmsis-dap.cfg",
+                "-f", f"{self.targetCfg}",
+                "-c", "adapter speed 5000",
+                "-c", f"program {firmwareImage} verify reset exit"
+            ], check=True,capture_output=True)
+        except subprocess.CalledProcessError as e:
+            print("STDOUT:", e.stdout)
+            print("STDERR:", e.stderr)
+            raise
+
 
 
 class ESPToolFlasher(FirmwareFlasher):

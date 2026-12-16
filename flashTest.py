@@ -16,12 +16,16 @@ def flash(firmwareImage):
     subprocess.run([
         "openocd",
         "-f", "interface/cmsis-dap.cfg",
-        "-f", f"target/rp2040.cfg",
+        "-f", f"target/rp2350.cfg",
         "-c", "adapter speed 5000",
         "-c", f"program {firmwareImage} verify reset exit"
     ], check=True)
 
-fileElf = r"//wsl.localhost/Ubuntu/home/seanh/College/FYP/PicoW/build/MLKEM512.elf"
+#fileElf = r"//wsl.localhost/Ubuntu/home/seanh/College/FYP/PicoW/build/staticCurrent.elf"
+
+fileElf = r"//wsl.localhost/Ubuntu/home/seanh/College/FYP/Pico2W/build/staticCurrent.elf"
+fileElf = r"//wsl.localhost/Ubuntu/home/seanh/College/FYP/Pico2W/build/MLKEM512.elf"
+
 
 fileElf = fileElf.replace("\\","/")
 

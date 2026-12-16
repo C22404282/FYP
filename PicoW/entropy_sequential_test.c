@@ -1,6 +1,5 @@
 #include <stdio.h>
 #include "pico/stdlib.h"
-#include "pico/rand.h"
 #include "hardware/rosc.h"
 #include <string.h>
 
@@ -58,7 +57,8 @@ int randombytes(uint8_t *out, size_t outlen) {
 
 
 int main() {
-
+    //Allow UART to start reading
+    sleep_ms(3000);
 
     configure_rosc();
 
@@ -67,12 +67,16 @@ int main() {
     gpio_set_function(0, GPIO_FUNC_UART);
 
     
-    uint8_t randomBytes[125];
+    uint8_t randomBytes[127];
+    
+    randomBytes[0] = 0x66;
+    randomBytes[1] = 0x33;
+      
 
     //Send 125 bytes 1000 times
     for(uint16_t i = 0;i < 1000;i++){
-        randombytes(randomBytes,125);
-        uart_write_blocking(uart0, randomBytes, 125);
+        randombytes(&randomBytes[2],125);
+        uart_write_blocking(uart0, randomBytes, 127);
         uart_tx_wait_blocking(uart0);
     }   
     return 0;

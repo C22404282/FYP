@@ -1,182 +1,217 @@
-
-
-
-
 import time
 import serial
-from debugDriver import DebugPort
+from debugProbe import DebugProbe
 from ppk2_api.ppk2_api import PPK2_API
-import subprocess
-import numpy as np
 import json
+import threading
+import subprocess
+from gpio import GPIO
+from powerProfiler import PowerProfiler
+import traceback
+from compiler import Compiler
+from pathlib import Path
+from board import Board
+import numpy as np
+
 
 
 class entropyEvaluator:
-    def __init__(self,targetBoard,ppk2_port,uart_port,buildFolder,entropyDatasetFolder,resultsFolder,NIST_PATH):
+    def __init__(self,targetBoard:Board,uart_port):
         self.targetBoard = targetBoard
-        self.PPK2_PORT = ppk2_port
-        self.UART_PORT = uart_port
-        self.ENTROPYFOLDER = entropyDatasetFolder
-        self.BUILD_FOLDER = buildFolder
-        self.RESULT_FOLDER = resultsFolder
-        
-        self.NIST_PATH = NIST_PATH
+
+        self.compileFlags = {}
+        self.setDefaultCompileFlags()
+
+        self.dp = DebugProbe(uart_port)
+
+        self.setupFolders()
+        self.compiler = Compiler(self.BUILD_FOLDER)
+
         self.BITS_PER_SAMPLE = targetBoard.BITS_PER_SAMPLE
-        self.SEQ_OUTPUT_FILE_ORIG = self.ENTROPYFOLDER + "/" + self.targetBoard.boardID + "_seq_dataset_orig.bin"
-        self.SEQ_OUTPUT_FILE_ORIG = self.SEQ_OUTPUT_FILE_ORIG.replace("\\", "/")
-        self.RESTART_OUTPUT_FILE_ORIG = self.ENTROPYFOLDER + "/" + self.targetBoard.boardID + "_restart_matrix_orig.bin"
-        self.RESTART_OUTPUT_FILE_ORIG = self.RESTART_OUTPUT_FILE_ORIG.replace("\\", "/")
-        self.flasher = targetBoard.flasher
-        self.VOLTAGE = targetBoard.voltage/1000
-        self.BAUD_RATE = targetBoard.baud_rate
-        self.dp = DebugPort(self.flasher)
+    
         self.resultNum = 0
 
-
-
-    def ppk2_init(self,PPK2_PORT):
-        self.ppk2 = PPK2_API(PPK2_PORT) 
-        self.clearPPK2_buffer()
-        self.ppk2.get_modifiers() #Calibrates Device
-        self.ppk2.use_source_meter()
-        self.ppk2.set_source_voltage(int(self.VOLTAGE * 1000)) #Set voltage
-
+    def setCompileFlags(self,flags):
+        for flag in self.compileFlags:
+            if flag in flags:
+                self.compileFlags[flag] = flags[flag]
     
-    def turnOnPico(self):
-        self.ppk2.toggle_DUT_power("ON")
-        time.sleep(0.05)
+    def setDefaultCompileFlags(self):
+        if self.targetBoard.ID == "PicoW":
+            #Default PICO W Config
+            self.compileFlags = {
+                "ROSC_WAIT_CYCLES":25,
+                "BAUD_RATE":self.targetBoard.BAUD_RATE
+            }
+        if self.targetBoard.ID == "Pico2W":
+            #Default PICO2 W Config
+            self.compileFlags = {
+                "TRNG_WAIT_CYCLES":25,
+                "BAUD_RATE":self.targetBoard.BAUD_RATE
+            }
+    
 
-    def turnOffPico(self):
-        self.ppk2.toggle_DUT_power("OFF")
-        time.sleep(0.05)
+    def setupFolders(self):
+        print("CURR PATH:",Path.cwd())
+        print("Creating Folders")
 
-    def clearPPK2_buffer(self):
-        #Clear any bits left in buffer
-        self.ppk2.stop_measuring()
-        while True:
-            self.ppk2.ser.reset_input_buffer()
-            time.sleep(0.1)
-            if self.ppk2.ser.in_waiting == 0:
-                break
-            self.ppk2.ser.read(self.ppk2.ser.in_waiting)
+        targetFolder = Path.cwd() / self.targetBoard.ID
+        if not targetFolder.is_dir():
+            raise IsADirectoryError(f"No base folder for target board:{self.targetBoard}")
 
-    def uart_init(self,timeout=5):
-        self.uart = serial.Serial(self.UART_PORT, self.BAUD_RATE, timeout=timeout)
 
-    def cleanPath(self, path_str):
-        clean = path_str.replace("\\", "/")
-        prefix = "//wsl.localhost/Ubuntu"
-        if clean.startswith(prefix):
-            return clean[len(prefix):]
-        return clean
+        self.DATASET_FOLDER = Path.cwd() / self.targetBoard.ID / 'entropyDatasets'
+        self.DATASET_FOLDER.mkdir(parents=True, exist_ok=True)
+
+        self.RESULTS_FOLDER = Path.cwd() / self.targetBoard.ID / 'entropyResults'
+        self.RESULTS_FOLDER.mkdir(parents=True, exist_ok=True)
+
+
+        self.BUILD_FOLDER = Path.cwd() / self.targetBoard.ID / 'build'
+        self.BUILD_FOLDER.mkdir(parents=True, exist_ok=True)
+
+        self.NIST_PATH = Path.cwd() / 'SP800-90B_EntropyAssessment'/ 'cpp'
+        if not self.NIST_PATH.is_dir():
+            raise IsADirectoryError(f"Cannot find NIST SP 800-90B:{self.NIST_PATH}")
+
+        self.SEQ_OUTPUT_FILE_ORIG = self.DATASET_FOLDER / f"{self.targetBoard.ID}_seq_dataset_orig.bin"
+    
+        self.RESTART_OUTPUT_FILE_ORIG = self.DATASET_FOLDER / f"{self.targetBoard.ID}_restart_matrix_orig.bin"
+
 
     def runSequentialTest(self):
+        print("Running seq test")
         SAMPLE_COUNT = 1000000
         READ_BYTES = int(SAMPLE_COUNT/8)
 
-        self.turnOnPico()
+        sampler = PowerProfiler(self.compileFlags,voltage_mv=self.targetBoard.VOLTAGE_MV)
+        print("Sampler set")
+        sampler.turnOnBoard()
+        print("BOARD On")
+        firmware = self.BUILD_FOLDER / "entropy_sequential_test.elf"
 
-        elf_path = self.BUILD_FOLDER + "/entropy_sequential_test.elf"
-        elf_path = elf_path.replace("\\", "/")
-
-        print(elf_path)    
-
-        self.dp.programBoard(elf_path)
+        self.targetBoard.program(firmware)
         #once board is flashed - turn it off
-        self.turnOffPico()
-        self.uart.reset_input_buffer()
-        #Increase timeout as many bits need to be read at once
-        self.uart.timeout = 20
+        sampler.turnOffBoard()
 
-        #self.uart.read(1) #To catch uart initialization
         failed = 0
+
         TEST_COMPLETE = False
         print("Starting Sequential Test")
+        self.dp.initUART(self.targetBoard,timeout=20)
         while not TEST_COMPLETE:
             try:
                 if failed > 10:
+                    self.dp.deinitUART()
                     raise RuntimeError("Sequential Entropy Test has failed more than 10 times\n")
                 
-                self.turnOnPico() #Turn on pico to start
-                #Try read all the bytes
-                raw_bytes = self.uart.read(READ_BYTES)
                 
-                if len(raw_bytes) != READ_BYTES:
-                    print(f"READING FAILED !!!\nGot {len(raw_bytes)} bytes\n----Restarting Pico----\n")
-                    self.turnOffPico() #Turn off pico to reset
+                self.dp.resetInputBuffer()
+                sampler.turnOnBoard() #Turn on board to start
+                start = time.perf_counter()
+                #Try read all the bytes
+                success, raw_bytes = self.dp.readBytes(READ_BYTES)
+                if not success:
+                    sampler.turnOffBoard() #Turn off board to reset
                     failed += 1
-                    
                 else:
                     TEST_COMPLETE = True
+                    end = time.perf_counter()
+                    print(f"Sequential Test Took: {end - start:.4f} seconds")
                     #Save the raw bytes
                     with open(self.SEQ_OUTPUT_FILE_ORIG, "wb") as f:
                         f.write(raw_bytes)
                     print("Successfull - Read ",READ_BYTES,"bytes")
-                    self.turnOffPico()
+                    sampler.turnOffBoard()
 
             except KeyboardInterrupt:
+                self.dp.deinitUART()
                 print("\n--EXITING--\n")
                 break
             except RuntimeError:
+                self.dp.deinitUART()
                 break
+        self.dp.deinitUART()
         return TEST_COMPLETE
 
     def runRestartTest(self):
+
+
         SAMPLE_SIZE_BITS = 1
         SAMPLES_PER_RESTART = 1000
         SAMPLES_PER_RESTART_BYTES = int(SAMPLES_PER_RESTART*SAMPLE_SIZE_BITS/8)
 
-        elf_path = self.BUILD_FOLDER + "/entropy_restart_test.elf"
-        elf_path = elf_path.replace("\\", "/")
+        sampler = PowerProfiler(self.compileFlags,voltage_mv=self.targetBoard.VOLTAGE_MV)
 
-        self.turnOnPico()
-        self.dp.programBoard(elf_path)
-        self.turnOffPico()
+        firmware = self.BUILD_FOLDER / "entropy_restart_test.elf"
 
+        sampler.turnOnBoard()
+        self.targetBoard.program(firmware)
+
+        sampler.turnOffBoard()
 
         open(self.RESTART_OUTPUT_FILE_ORIG, "wb").close() #Wipe all data first
 
+
         print("Starting Restart Test")
         TEST_COMPLETE = False
+        self.dp.initUART(self.targetBoard,timeout=3)
+        self.dp.resetInputBuffer()
         while not TEST_COMPLETE:
             try:
                 failed = 0
                 successfull = 0
+                restart_buffer = bytearray()
+                start = time.perf_counter()
                 for count in range(1,1001):
                     READING_SUCCESSFULL = False
                     while(not READING_SUCCESSFULL):
-                        self.uart.reset_input_buffer()
-                        self.turnOnPico()
-                        raw_bytes = self.uart.read(SAMPLES_PER_RESTART_BYTES)
-                        
-                        if len(raw_bytes) != SAMPLES_PER_RESTART_BYTES:
-                            #print(f"READING {count} FAILED !!!\nGot {len(raw_bytes)} bytes\n----Restarting Pico----\n")
+                        #print("Waiting:",self.dp.uart.in_waiting)
+                        sampler.turnOnBoard()
+                        success, raw_bytes = self.dp.readBytes(SAMPLES_PER_RESTART_BYTES)
+                        if not success:
+                            sampler.turnOffBoard() #Turn off board to reset
+                            #self.dp.resetInputBuffer()
                             failed += 1
-                            self.turnOffPico()
-                            #time.sleep(0.05)
                         else:
                             READING_SUCCESSFULL = True
-                            with open(self.RESTART_OUTPUT_FILE_ORIG, "ab") as f:
-                                f.write(raw_bytes)
-
-                            print(f"Sample {count} - succesfull")
+                            restart_buffer.extend(raw_bytes)
+                            print(f"\rSample {count} - succesfull",end="",flush=True)
                             successfull += 1
                             if successfull == 1000:
                                 TEST_COMPLETE = True
-                            self.turnOffPico()
+                            sampler.turnOffBoard()
+                            #self.dp.resetInputBuffer()
+                end = time.perf_counter()
+                print()
+                print(f"Restart Test Took: {end - start:.4f} seconds")
+                
 
             except KeyboardInterrupt:
                 print("\n--EXITING--\n")
+                self.dp.deinitUART()
                 break
+            except Exception as e:
+                self.dp.deinitUART()
+                print(e)
+
+        with open(self.RESTART_OUTPUT_FILE_ORIG, "wb") as f:
+            f.write(restart_buffer)
+
+        self.dp.deinitUART()
         return TEST_COMPLETE
         
 
-
-    def evaluate(self):
-                
+    def evaluate(self):    
+        
         try:
-            self.uart_init()
-            self.ppk2_init(self.PPK2_PORT)
+            print("Start Entropy Evaluation\n")
+
+            print("Check compile Flags")
+            #SET COMPILER FLAGS
+            self.compiler.checkCompileFlagsEntropy(self.compileFlags)
+
+            print("Start Seq")
             #Start Sequential Test First            
             success = self.runSequentialTest()
             if (success):
@@ -184,20 +219,19 @@ class entropyEvaluator:
                 success = self.runRestartTest()
                 if(success):
                     results = self.runNIST()
-                    minEntropy = min(results)
-                    #print("Min Entropy:",minEntropy)
+                    minEntropy = min(results.values())
+                    print("Min Entropy:",minEntropy)
                     return results
+                else:
+                    raise RuntimeError("Restart Entropy Test Failed")
             else:
-                raise RuntimeError("Entropy Tests Failed")
-                
+                raise RuntimeError("Sequential Entropy Test Failed")
+        except Exception as e:
+            print(e)
         except KeyboardInterrupt:
-            print("Error")
-            self.uart.close()
-            self.ppk2.ser.close()
+            print("Key Interupt")
             return
-        except Exception:
-            self.uart.close()
-            self.ppk2.ser.close()
+        return 1
 
     def expandBinaryFiles(self):
         #Convert every byte into into integer value and append to list
@@ -206,34 +240,39 @@ class entropyEvaluator:
         #Convert each integer value back into bits where each bit is an element of an array.
         #and each element of the array is 8 bits. So each bit gets epanded to a byte
         expanded_seq_data = np.unpackbits(seq_data)
-        self.SEQ_OUTPUT_FILE_EXP = self.SEQ_OUTPUT_FILE_ORIG.replace("orig","exp")
+        self.SEQ_OUTPUT_FILE_EXP = self.DATASET_FOLDER / f"{self.targetBoard.ID}_seq_dataset_exp.bin"
         expanded_seq_data.tofile(self.SEQ_OUTPUT_FILE_EXP)
 
         #Repeat the same for the restart matrix
         restart_data = np.fromfile(self.RESTART_OUTPUT_FILE_ORIG, dtype=np.uint8)
         expanded_restart_data = np.unpackbits(restart_data)
-        self.RESTART_OUTPUT_FILE_EXP = self.RESTART_OUTPUT_FILE_ORIG.replace("orig","exp")
+        self.RESTART_OUTPUT_FILE_EXP = self.DATASET_FOLDER / f"{self.targetBoard.ID}_restart_matrix_exp.bin"
         expanded_restart_data.tofile(self.RESTART_OUTPUT_FILE_EXP)
-
+    
+    def to_wsl_path(self, path_obj):
+        s = str(path_obj)
+        if s.startswith(r"\\wsl.localhost\Ubuntu"):
+            return s.replace(r"\\wsl.localhost\Ubuntu", "").replace("\\", "/")
+        p = Path(path_obj).resolve()
+        drive = p.drive[0].lower()
+        rest = p.as_posix().split(":", 1)[1]
+        return f"/mnt/{drive}{rest}"
 
     def runNIST(self):
         print("Running NIST Tool")
-        SEQ_TOOL_PATH = self.NIST_PATH + "/ea_non_iid"
-        RESTART_TOOL_PATH = self.NIST_PATH + "/ea_restart"
 
+        SEQ_TOOL_PATH = self.to_wsl_path(self.NIST_PATH / "ea_non_iid")
+        RESTART_TOOL_PATH = self.to_wsl_path(self.NIST_PATH / "ea_restart")
+        
         self.expandBinaryFiles()
 
-        seq_tool = self.cleanPath(SEQ_TOOL_PATH)
-        self.SEQ_OUTPUT_FILE_EXP = self.cleanPath(self.SEQ_OUTPUT_FILE_EXP)
-
-        restart_tool = self.cleanPath(RESTART_TOOL_PATH)
-        self.RESTART_OUTPUT_FILE_EXP = self.cleanPath(self.RESTART_OUTPUT_FILE_EXP)
-
+        seq_file = self.to_wsl_path(self.SEQ_OUTPUT_FILE_EXP)
+        restart_file = self.to_wsl_path(self.RESTART_OUTPUT_FILE_EXP)
         
         try:
             print("Calculating H_I")
             seq_result = subprocess.run(
-                ["wsl",seq_tool, self.SEQ_OUTPUT_FILE_EXP, str(self.BITS_PER_SAMPLE)],
+                ["wsl",SEQ_TOOL_PATH, seq_file, str(self.BITS_PER_SAMPLE)],
                 capture_output=True,
                 text=True,
                 check=True
@@ -246,13 +285,13 @@ class entropyEvaluator:
             print("EXIT CODE:", e.returncode)
             print("STDOUT:\n", e.stdout)
             print("STDERR:\n", e.stderr)
-        except Exception:
-            self.ppk2.ser.close()
-            self.uart.close()
+        except Exception as e:
+            print(e)
+            
         try:
             print("Calculating H_min")
             restart_result = subprocess.run(
-                ["wsl", restart_tool, "-n", self.RESTART_OUTPUT_FILE_EXP, str(self.BITS_PER_SAMPLE),str(h_i)],
+                ["wsl", RESTART_TOOL_PATH, "-n", restart_file, str(self.BITS_PER_SAMPLE),str(h_i)],
                 capture_output=True,
                 text=True,
                 check=True
@@ -271,29 +310,35 @@ class entropyEvaluator:
             results = {
                 "H_i":h_i,
                 "H_r":h_r,
-                "H_c":h_c
+                "H_c":h_c,
+                'WAIT_CYCLES': self.compileFlags['TRNG_WAIT_CYCLES'] if 'TRNG_WAIT_CYCLES' in self.compileFlags else self.compileFlags['ROSC_WAIT_CYCLES']
             }
 
+            resultCount = sum(1 for item in self.RESULTS_FOLDER.iterdir() if item.is_file())
             #Save results to file
-            outputFile = self.RESULT_FOLDER + "/entropyResult"
-            
-            outputFile += "-" + str(self.resultNum) + ".json"
-            outputFile = outputFile.replace("\\", "/")
-            
+            outputFile = self.RESULTS_FOLDER / f"entropyResult{resultCount}.json"
+            print(f"Saved results to file {outputFile}")
             with open(outputFile, "w", encoding="utf-8") as f:
                 json.dump(results, f, indent=4)
-            self.resultNum += 1
+            
             return results
         except subprocess.CalledProcessError as e:
             print("EXIT CODE:", e.returncode)
+            if e.returncode == 255:
+                h_rI = restartOutput.index("H_r:")
+                h_cI = restartOutput.index("H_c:")
+    
+                #Extract entropy values
+                h_r = float(restartOutput[h_rI + 5:h_rI + 13])
+                h_c = float(restartOutput[h_cI + 5:h_cI + 13])
+                print("RESTART DATASET FAILED")
+                print("H_r =",h_r)
+                print("H_c =",h_c)
+                print("H_min = ",min(h_i,h_r,h_c))
             print("STDOUT:\n", e.stdout)
             print("STDERR:\n", e.stderr)
-        except Exception:
-            self.ppk2.ser.close()
-            self.uart.close()
-        finally:
-            self.ppk2.ser.close()
-            self.uart.close()
+        except Exception as e:
+            print(e)
         
 
 

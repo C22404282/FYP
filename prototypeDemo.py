@@ -1,40 +1,22 @@
 from entropyEvaluator import entropyEvaluator
 from mlkem_evaluator import mlkemEvaluator
 import numpy as np
-from boardConfig import BoardConfig
+from board import Board
 from gpio import GPIO
 import subprocess
+import time
 
 
-gpio_config = {
-    "0":{
-        "operation":"KeyPair Gen",
-        "gpio": 15
-    },
-    "1":{
-        "operation":"Encap",
-        "gpio": 14
-    },
-    "2":{
-        "operation":"Decap",
-        "gpio": 13
-    },
-    "3":{
-        "operation":"baseline",
-        "gpio": 12
-    }
-}
-
-gpio_config = {
-    "KeyGen":{
+gpio_config_picoW = {
+    "gen":{
         "lPort":0,
         "gpio": 15
     },
-    "Encap":{
+    "enc":{
         "lPort":1,
         "gpio": 14
     },
-    "Decap":{
+    "dec":{
         "lPort":2,
         "gpio": 13
     },
@@ -44,7 +26,24 @@ gpio_config = {
     }
 }
 
-
+gpio_config_pico2W = {
+    "gen":{
+        "lPort":0,
+        "gpio": 15
+    },
+    "enc":{
+        "lPort":1,
+        "gpio": 14
+    },
+    "dec":{
+        "lPort":2,
+        "gpio": 13
+    },
+    "baseline":{
+        "lPort":3,
+        "gpio": 12
+    }
+}
 
 PPK2_PORT = "COM12"
 VOLTAGE = 3.3
@@ -52,23 +51,74 @@ UART_PORT = 'COM16'
 BAUD_RATE = 115200
 FLASHER = "OpenOCD"
 PICO_W_TARGET_CFG = "target/rp2040.cfg"
-
-
-gpio = GPIO(gpio_config)
-
+PICO2_W_TARGET_CFG = "target/rp2350.cfg"
 
 
 mlkem_result = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP\PicoW\mlkemResults"
 buildFolder = r"\\wsl.localhost\Ubuntu\home\seanh\College\FYP\PicoW\build"
 
 
+compileFlags = {
+    'CPU_FREQ_KHZ':125000,
+    'BASELINE_MODE':7,
+    'POWER_MODE':0,
+    'ITERATION_COUNT':100,
+    'BASELINE_AVERAGE_FREQ':25,
+    'BASELINE_WAIT_MS':25,
+    'OPT_LVL':'O3',
+    'DISABLE_CLOCKS':1
+}
 
-targetBoard = BoardConfig("PicoW",VOLTAGE*1000,BAUD_RATE,FLASHER,PICO_W_TARGET_CFG,gpio)
+compileFlagsEntropy = {
+    'TRNG_WAIT_CYCLES':25
+}
 
-mlkem_eval = mlkemEvaluator(targetBoard,PPK2_PORT,UART_PORT,buildFolder,mlkem_result)
-results = mlkem_eval.evaluate(512,25,2500,"All")
+picoW = Board("PicoW",int(VOLTAGE*1000),BAUD_RATE,FLASHER,PICO_W_TARGET_CFG,gpio_config_picoW)
+pico2W = Board("Pico2W",int(VOLTAGE*1000),BAUD_RATE,FLASHER,PICO2_W_TARGET_CFG,gpio_config_pico2W)
+
+mlkem_eval = mlkemEvaluator(pico2W,UART_PORT)
+mlkem_eval.setCompileFlags(compileFlags)
+mlkem_eval.evaluate(768,"All")
 
 
+entropy_eval = entropyEvaluator(pico2W,UART_PORT)
+entropy_eval.setCompileFlags(compileFlagsEntropy)
+results = entropy_eval.evaluate()
+
+#entropy_eval.compiler.checkCompileFlagsEntropy(entropy_eval.compileFlags)
+
+# start = time.perf_counter()
+# results = entropy_eval.runSequentialTest()
+# end = time.perf_counter()
+# print(f"Elapsed: {end - start:.4f} seconds")
+
+# print(results)
+
+# for sl in [512,768,1024]:
+#     for pm in [0,1]:
+#         for freq in [96,72,48,24]:
+#             for dc in [0,1]:
+#                 try:
+#                     mlkem_eval.set_POWER_MODE(pm)
+#                     mlkem_eval.set_CPU_FREQ(int(freq*1000))
+#                     mlkem_eval.set_CLOCKS(dc)
+                    
+#                     mlkem_eval.set_OPT_LVL('O3')
+#                     mlkem_eval.evaluate(sl,"All")
+#                     mlkem_eval.set_OPT_LVL('O2')
+#                     mlkem_eval.evaluate(sl,"All")
+#                     mlkem_eval.set_OPT_LVL('O1')
+#                     mlkem_eval.evaluate(sl,"All")
+
+#                 except Exception as e:
+#                     print(e)
+
+
+
+# for i in range(3):
+#     mlkem_eval.evaluate(768,"All")
+# for i in range(3):
+#     mlkem_eval.evaluate(1024,"All")
 
 
 
